@@ -979,8 +979,13 @@ function Marquee({
    github.com/magicuidesign/magicui — registry/magicui/number-ticker.tsx).
    Same API and same spring config as the original (useSpring with
    stiffness 100, damping 60, triggered once when scrolled into view);
-   motion/react's spring is re-implemented with the identical physics
-   integrator because this no-build page cannot bundle motion/react.
+   motion/react's spring is re-implemented with the same physics because
+   this no-build page cannot bundle motion/react. The integrator runs on
+   fixed 1/240s substeps: a single variable step is numerically unstable
+   for this stiff, heavily damped spring (any frame longer than ~34ms
+   made it diverge to huge positive/negative values), while substeps
+   stay stable at any frame rate. The value is also clamped to the
+   [start, target] range, so it can never overshoot or go negative.
    ===================================================================== */
 function NumberTicker({
   value,
@@ -1017,14 +1022,22 @@ function NumberTicker({
     const timer = setTimeout(() => {
       let x = direction === 'down' ? value : startValue;
       const target = direction === 'down' ? startValue : value;
+      const lo = Math.min(x, target),
+        hi = Math.max(x, target);
       let v = 0,
-        last = performance.now();
+        last = performance.now(),
+        acc = 0;
+      const STEP = 1 / 240; /* fixed physics substep — stable for stiffness 100 / damping 60 at any frame rate */
       const step = now => {
-        const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+        acc += Math.min(0.1, Math.max(0, (now - last) / 1000));
         last = now;
-        const force = -100 * (x - target) - 60 * v; /* stiffness 100, damping 60 — Magic UI's useSpring config */
-        v += force * dt;
-        x += v * dt;
+        while (acc >= STEP) {
+          const force = -100 * (x - target) - 60 * v; /* stiffness 100, damping 60 — Magic UI's useSpring config */
+          v += force * STEP;
+          x += v * STEP;
+          acc -= STEP;
+        }
+        if (x < lo) x = lo;else if (x > hi) x = hi; /* never overshoot the target or cross below the start value */
         if (ref.current) ref.current.textContent = fmt(x);
         if (Math.abs(x - target) > 0.0005 || Math.abs(v) > 0.0005) raf = requestAnimationFrame(step);else if (ref.current) ref.current.textContent = fmt(target);
       };
